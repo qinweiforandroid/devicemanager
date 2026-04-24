@@ -13,6 +13,7 @@ import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.Image;
+import java.awt.Insets;
 import java.awt.Taskbar;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -138,10 +139,10 @@ public final class DeviceManagerFrame extends JFrame {
         table.getColumnModel().getColumn(DeviceTableModel.ACTION_COLUMN).setCellEditor(new ActionEditor(table));
         table.getColumnModel().getColumn(0).setPreferredWidth(180);
         table.getColumnModel().getColumn(1).setPreferredWidth(180);
-        table.getColumnModel().getColumn(2).setPreferredWidth(130);
+        table.getColumnModel().getColumn(2).setPreferredWidth(150);
         table.getColumnModel().getColumn(3).setPreferredWidth(90);
         table.getColumnModel().getColumn(4).setPreferredWidth(120);
-        table.getColumnModel().getColumn(5).setPreferredWidth(250);
+        table.getColumnModel().getColumn(5).setPreferredWidth(230);
 
         add(topPanel, BorderLayout.NORTH);
         add(new JScrollPane(table), BorderLayout.CENTER);
@@ -232,6 +233,21 @@ public final class DeviceManagerFrame extends JFrame {
         });
     }
 
+    private void connectDevice(DeviceInfo device) {
+        statusLabel.setText("正在连接设备: " + device.getDisplayName());
+        refreshExecutor.execute(() -> {
+            AndroidDeviceService.CommandActionResult result = deviceService.connectDevice(device);
+            SwingUtilities.invokeLater(() -> {
+                statusLabel.setText(result.message());
+                if (!result.success()) {
+                    JOptionPane.showMessageDialog(this, result.message(), "连接失败", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+                queueRefresh("连接成功，正在刷新设备列表...");
+            });
+        });
+    }
+
     private void showConnectDialog() {
         JPanel panel = new JPanel(new GridLayout(2, 1, 0, 8));
         JTextField addressField = new JTextField(18);
@@ -264,24 +280,50 @@ public final class DeviceManagerFrame extends JFrame {
         });
     }
 
-    private void editRemark(DeviceInfo device) {
-        String remark = JOptionPane.showInputDialog(
+    private void showEditDialog(DeviceInfo device) {
+        JPanel panel = new JPanel(new GridLayout(3, 2, 8, 8));
+        JTextField displayNameField = new JTextField(device.getDisplayName(), 18);
+        JTextField modelField = new JTextField(device.getName(), 18);
+        JTextField ipField = new JTextField("-".equals(device.getIpAddress()) ? "" : device.getIpAddress(), 18);
+        modelField.setEditable(false);
+
+        panel.add(new JLabel("显示名称"));
+        panel.add(displayNameField);
+        panel.add(new JLabel("设备型号"));
+        panel.add(modelField);
+        panel.add(new JLabel("IP 地址"));
+        panel.add(ipField);
+
+        int result = JOptionPane.showConfirmDialog(
             this,
-            "请输入备注名，留空将清除备注：",
-            device.getRemarkName()
+            panel,
+            "修改设备信息",
+            JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.PLAIN_MESSAGE
         );
-        if (remark == null) {
+        if (result != JOptionPane.OK_OPTION) {
             return;
         }
 
-        statusLabel.setText("正在保存备注...");
+        statusLabel.setText("正在保存设备信息...");
         refreshExecutor.execute(() -> {
-            DeviceInfo updated = deviceService.updateRemark(device, remark);
-            SwingUtilities.invokeLater(() -> {
-                updateRemarkInMemory(updated.getDeviceId(), updated.getRemarkName());
-                applyFiltersAndSort();
-                statusLabel.setText(updated.getRemarkName().isBlank() ? "备注已清除" : "备注已保存");
-            });
+            try {
+                DeviceInfo updated = deviceService.updateEditableFields(
+                    device,
+                    displayNameField.getText(),
+                    ipField.getText()
+                );
+                SwingUtilities.invokeLater(() -> {
+                    updateDeviceInMemory(updated);
+                    applyFiltersAndSort();
+                    statusLabel.setText("设备信息已更新");
+                });
+            } catch (IllegalArgumentException exception) {
+                SwingUtilities.invokeLater(() -> {
+                    statusLabel.setText(exception.getMessage());
+                    JOptionPane.showMessageDialog(this, exception.getMessage(), "保存失败", JOptionPane.ERROR_MESSAGE);
+                });
+            }
         });
     }
 
@@ -296,11 +338,11 @@ public final class DeviceManagerFrame extends JFrame {
         applyFiltersAndSort();
     }
 
-    private void updateRemarkInMemory(String deviceId, String remarkName) {
+    private void updateDeviceInMemory(DeviceInfo updated) {
         for (int i = 0; i < allDevices.size(); i++) {
             DeviceInfo device = allDevices.get(i);
-            if (device.getDeviceId().equals(deviceId)) {
-                allDevices.set(i, device.withRemarkName(remarkName));
+            if (device.getDeviceId().equals(updated.getDeviceId())) {
+                allDevices.set(i, device.withRemarkName(updated.getRemarkName()).withIpAddress(updated.getIpAddress()));
             }
         }
     }
@@ -417,23 +459,45 @@ public final class DeviceManagerFrame extends JFrame {
         return panel;
     }
 
+    private JButton createCompactButton(String text) {
+        JButton button = new JButton(text);
+        button.setMargin(new Insets(2, 6, 2, 6));
+        return button;
+    }
+
     private void configureActionPanel(JPanel panel, DeviceInfo device, boolean clickable) {
         panel.removeAll();
 
         JButton openButton = new JButton("打开");
-        JButton remarkButton = new JButton("备注");
-        JButton disconnectButton = new JButton("断开");
-        disconnectButton.setEnabled(device.canDisconnect());
+        JButton editButton = new JButton("修改");
+        JButton connectionButton = new JButton(connectionButtonLabel(device));
+        connectionButton.setEnabled(connectionButtonEnabled(device));
 
         if (clickable) {
             openButton.addActionListener(event -> openDevice(device));
-            remarkButton.addActionListener(event -> editRemark(device));
-            disconnectButton.addActionListener(event -> disconnectDevice(device));
+            editButton.addActionListener(event -> showEditDialog(device));
+            connectionButton.addActionListener(event -> handleConnectionAction(device));
         }
 
         panel.add(openButton);
-        panel.add(remarkButton);
-        panel.add(disconnectButton);
+        panel.add(editButton);
+        panel.add(connectionButton);
+    }
+
+    private boolean connectionButtonEnabled(DeviceInfo device) {
+        return device.shouldShowConnectAction() || device.canDisconnect();
+    }
+
+    private String connectionButtonLabel(DeviceInfo device) {
+        return device.shouldShowConnectAction() ? "连接" : "断开";
+    }
+
+    private void handleConnectionAction(DeviceInfo device) {
+        if (device.shouldShowConnectAction()) {
+            connectDevice(device);
+            return;
+        }
+        disconnectDevice(device);
     }
 
     @Override

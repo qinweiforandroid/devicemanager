@@ -129,6 +129,17 @@ public final class AndroidDeviceService {
         }
     }
 
+    public CommandActionResult connectDevice(DeviceInfo device) {
+        if (!device.isWifiConnection()) {
+            return new CommandActionResult(false, "当前设备不是 Wi-Fi 连接设备。", "");
+        }
+        String reconnectAddress = device.getReconnectAddress();
+        if (reconnectAddress == null) {
+            return new CommandActionResult(false, "当前设备缺少可用 IP，请先修改 IP 后再连接。", "");
+        }
+        return connectToDevice(reconnectAddress);
+    }
+
     public CommandActionResult disconnectDevice(DeviceInfo device) {
         if (!device.canDisconnect()) {
             return new CommandActionResult(false, "当前设备不是可断开的 Wi-Fi 连接。", device.getSerial());
@@ -151,40 +162,23 @@ public final class AndroidDeviceService {
     }
 
     public DeviceInfo updateRemark(DeviceInfo target, String remarkName) {
-        List<DeviceInfo> devices = new ArrayList<>(deviceCache.load());
-        DeviceInfo updated = new DeviceInfo(
-            target.getDeviceId(),
-            target.getSerial(),
-            target.getName(),
-            remarkName == null ? "" : remarkName.trim(),
-            target.getIpAddress(),
-            target.getConnectionType(),
-            target.getStatus(),
-            target.isCachedOnly()
-        );
+        return persistCachedDevice(target, remarkName == null ? "" : remarkName.trim(), target.getIpAddress());
+    }
 
-        boolean replaced = false;
-        for (int i = 0; i < devices.size(); i++) {
-            DeviceInfo device = devices.get(i);
-            if (device.getDeviceId().equals(target.getDeviceId())) {
-                devices.set(i, new DeviceInfo(
-                    device.getDeviceId(),
-                    device.getSerial(),
-                    device.getName(),
-                    updated.getRemarkName(),
-                    device.getIpAddress(),
-                    device.getConnectionType(),
-                    device.getStatus(),
-                    device.isCachedOnly()
-                ));
-                replaced = true;
-            }
+    public DeviceInfo updateIpAddress(DeviceInfo target, String ipAddress) {
+        String normalizedIp = normalizeIp(ipAddress);
+        if (normalizedIp == null) {
+            throw new IllegalArgumentException("请输入有效的 IPv4 地址，例如 192.168.1.20。");
         }
-        if (!replaced) {
-            devices.add(updated);
+        return persistCachedDevice(target, target.getRemarkName(), normalizedIp);
+    }
+
+    public DeviceInfo updateEditableFields(DeviceInfo target, String displayName, String ipAddress) {
+        String normalizedIp = normalizeIp(ipAddress);
+        if (normalizedIp == null) {
+            throw new IllegalArgumentException("请输入有效的 IPv4 地址，例如 192.168.1.20。");
         }
-        deviceCache.save(devices);
-        return updated;
+        return persistCachedDevice(target, normalizeRemarkName(target, displayName), normalizedIp);
     }
 
     private DeviceInfo parseDevice(String line) {
@@ -351,6 +345,68 @@ public final class AndroidDeviceService {
             trimmed = trimmed + ":5555";
         }
         return trimmed.matches("\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+") ? trimmed : null;
+    }
+
+    private String normalizeIp(String ipAddress) {
+        if (ipAddress == null) {
+            return null;
+        }
+        String trimmed = ipAddress.trim();
+        if (trimmed.isBlank()) {
+            return null;
+        }
+        if (trimmed.matches("\\d+\\.\\d+\\.\\d+\\.\\d+:\\d+")) {
+            return trimmed.substring(0, trimmed.indexOf(':'));
+        }
+        return trimmed.matches("\\d+\\.\\d+\\.\\d+\\.\\d+") ? trimmed : null;
+    }
+
+    private String normalizeRemarkName(DeviceInfo target, String displayName) {
+        if (displayName == null) {
+            return "";
+        }
+        String trimmed = displayName.trim();
+        if (trimmed.isBlank() || trimmed.equals(target.getName())) {
+            return "";
+        }
+        return trimmed;
+    }
+
+    private DeviceInfo persistCachedDevice(DeviceInfo target, String remarkName, String ipAddress) {
+        List<DeviceInfo> devices = new ArrayList<>(deviceCache.load());
+        DeviceInfo updated = new DeviceInfo(
+            target.getDeviceId(),
+            target.getSerial(),
+            target.getName(),
+            remarkName,
+            ipAddress,
+            target.getConnectionType(),
+            target.getStatus(),
+            target.isCachedOnly()
+        );
+
+        boolean replaced = false;
+        for (int i = 0; i < devices.size(); i++) {
+            DeviceInfo device = devices.get(i);
+            if (device.getDeviceId().equals(target.getDeviceId())) {
+                devices.set(i, new DeviceInfo(
+                    device.getDeviceId(),
+                    device.getSerial(),
+                    device.getName(),
+                    updated.getRemarkName(),
+                    updated.getIpAddress(),
+                    device.getConnectionType(),
+                    device.getStatus(),
+                    device.isCachedOnly()
+                ));
+                replaced = true;
+            }
+        }
+        if (!replaced) {
+            devices.add(updated);
+        }
+        deviceCache.save(devices);
+        return updated;
     }
 
     private String blankToFallback(String value, String fallback) {

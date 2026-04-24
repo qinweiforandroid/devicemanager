@@ -1,8 +1,12 @@
 package com.qinwei.devicemanager.model;
 
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class DeviceInfo {
+    private static final String DEFAULT_WIFI_PORT = "5555";
+    private static final Pattern SERIAL_PORT_PATTERN = Pattern.compile("^\\d+\\.\\d+\\.\\d+\\.\\d+:(\\d+)$");
     private final String deviceId;
     private final String serial;
     private final String name;
@@ -76,8 +80,31 @@ public final class DeviceInfo {
         return !remarkName.isBlank();
     }
 
+    public boolean isWifiConnection() {
+        return "Wi-Fi".equals(connectionType);
+    }
+
+    public boolean isDisconnected() {
+        return "DISCONNECTED".equals(status);
+    }
+
+    public boolean hasIpAddress() {
+        return !"-".equals(ipAddress) && !ipAddress.isBlank();
+    }
+
     public boolean canDisconnect() {
-        return "ONLINE".equals(status) && "Wi-Fi".equals(connectionType);
+        return "ONLINE".equals(status) && isWifiConnection();
+    }
+
+    public boolean shouldShowConnectAction() {
+        return isWifiConnection() && isDisconnected();
+    }
+
+    public String getReconnectAddress() {
+        if (!isWifiConnection() || !hasIpAddress()) {
+            return null;
+        }
+        return ipAddress + ":" + resolveWifiPort();
     }
 
     public DeviceInfo withConnection(String ipAddress, String status, boolean cachedOnly) {
@@ -92,8 +119,20 @@ public final class DeviceInfo {
         return new DeviceInfo(deviceId, serial, name, remarkName, ipAddress, connectionType, status, cachedOnly);
     }
 
+    public DeviceInfo withIpAddress(String ipAddress) {
+        return new DeviceInfo(deviceId, serial, name, remarkName, ipAddress, connectionType, status, cachedOnly);
+    }
+
     public DeviceInfo asCachedDisconnected() {
         return new DeviceInfo(deviceId, serial, name, remarkName, ipAddress, connectionType, "DISCONNECTED", true);
+    }
+
+    private String resolveWifiPort() {
+        Matcher matcher = SERIAL_PORT_PATTERN.matcher(serial);
+        if (matcher.matches()) {
+            return matcher.group(1);
+        }
+        return DEFAULT_WIFI_PORT;
     }
 
     private static String blankToDefault(String value, String fallback) {
